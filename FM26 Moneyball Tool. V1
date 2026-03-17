@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FM Moneyball Tool v3</title>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #0f1117; color: #e0e0e0; margin: 0; padding: 20px; }
+        .container { max-width: 1400px; margin: 0 auto; background: #181c24; border-radius: 12px; padding: 30px; box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
+        h1 { text-align: center; color: #00ff9d; margin: 0 0 10px; font-size: 2.2em; }
+        .subtitle { text-align: center; color: #88ccaa; margin-bottom: 30px; }
+        .upload-area { border: 3px dashed #00ff9d; border-radius: 12px; padding: 40px; text-align: center; background: #12151c; margin-bottom: 30px; transition: all 0.3s; }
+        .upload-area:hover, .upload-area.dragover { background: #1a1f28; border-color: #00ff9d; }
+        .red-btn { background: #ff3366; color: white; padding: 12px 30px; border: none; border-radius: 8px; font-size: 1.1em; cursor: pointer; }
+        table { width: 100%; border-collapse: collapse; background: #12151c; margin-top: 20px; font-size: 0.95em; }
+        th, td { padding: 12px 10px; text-align: left; border-bottom: 1px solid #2a2f38; white-space: nowrap; }
+        th { background: #1a1f28; color: #00ff9d; cursor: pointer; position: sticky; top: 0; z-index: 1; }
+        tr:hover { background: #1f2530; }
+        .score-high { background: #00ff9d22; color: #00ff9d; font-weight: bold; }
+        .score-med  { background: #f39c1222; color: #f39c12; font-weight: bold; }
+        .score-low  { background: #ff336622; color: #ff3366; font-weight: bold; }
+        input[type="text"] { width: 100%; padding: 12px; background: #12151c; border: 1px solid #2a2f38; color: white; border-radius: 8px; margin-bottom: 20px; }
+        .table-wrapper { max-height: 70vh; overflow-y: auto; border: 1px solid #2a2f38; border-radius: 8px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>FM Moneyball Tool v3</h1>
+        <p class="subtitle">Auto-detects FM columns • Full table • Value Score 0–100 • Search & Sort</p>
+
+        <div id="dropArea" class="upload-area">
+            <div style="font-size:48px;margin-bottom:10px;">☁️</div>
+            <p style="margin:0 0 15px;font-size:1.2em;">Drag & drop your FM26 scouting CSV here</p>
+            <button onclick="document.getElementById('fileInput').click()" class="red-btn">or Select File</button>
+            <input type="file" id="fileInput" accept=".csv" style="display:none">
+        </div>
+
+        <input type="text" id="searchBox" placeholder="Search players..." onkeyup="filterTable()">
+
+        <div class="table-wrapper">
+            <table id="dataTable">
+                <thead><tr id="headerRow"></tr></thead>
+                <tbody id="tableBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        let players = [];
+        let allHeaders = [];
+
+        const drop = document.getElementById('dropArea');
+        const fileInput = document.getElementById('fileInput');
+
+        ['dragover', 'dragenter'].forEach(ev => drop.addEventListener(ev, e => {
+            e.preventDefault();
+            drop.classList.add('dragover');
+        }));
+
+        ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => {
+            e.preventDefault();
+            drop.classList.remove('dragover');
+        }));
+
+        drop.addEventListener('drop', e => handleFile(e.dataTransfer.files[0]));
+        fileInput.addEventListener('change', e => handleFile(e.target.files[0]));
+
+        function handleFile(file) {
+            if (!file) return;
+            const r = new FileReader();
+            r.onload = e => parseCSV(e.target.result);
+            r.readAsText(file);
+        }
+
+        function parseCSV(csv) {
+            const lines = csv.trim().split('\n');
+            allHeaders = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
+
+            const col = {};
+            allHeaders.forEach((h, i) => {
+                const k = h.toLowerCase();
+                if (/name|player|full name/i.test(k)) col.name = i;
+                if (/age/i.test(k)) col.age = i;
+                if (/pos|position|role/i.test(k)) col.pos = i;
+                if (/value|cost|price|market|transfer/i.test(k)) col.cost = i;
+                if (/goals.*90|xg.*90|goals per 90/i.test(k)) col.goals = i;
+                if (/xa.*90|assists.*90|expected assists/i.test(k)) col.xa = i;
+                if (/progressive.*pass|prog pass/i.test(k)) col.prog = i;
+                if (/aerial.*won|air.*won/i.test(k)) col.aerial = i;
+                if (/tackl/i.test(k)) col.tackles = i;
+                if (/intercept/i.test(k)) col.inter = i;
+                if (/minutes|min played/i.test(k)) col.minutes = i;
+            });
+
+            players = lines.slice(1).filter(line => line.trim()).map(line => {
+                const row = line.split(',').map(v => v.trim().replace(/^"|"$/g, ''));
+                const p = { raw: row };
+
+                p.Name = row[col.name] || '-';
+                p.Age = +row[col.age] || 25;
+                p.Position = row[col.pos] || '-';
+                p.Cost = row[col.cost] || '-';
+                p['Goals/90'] = +row[col.goals] || 0;
+                p['xA/90'] = +row[col.xa] || 0;
+                p['Progressive Passes'] = +row[col.prog] || 0;
+
+                const pos = p.Position.toUpperCase();
+                const isST = /ST|W|AM/.test(pos);
+                const isMID = /CM|DM|AM/.test(pos);
+                const isDEF = /CB|FB|RB|LB/.test(pos);
+                const isGK = /GK/.test(pos);
+
+                let score = 0;
+                if (isST) {
+                    score = p['Goals/90'] * 35 + p['xA/90'] * 25 + p['Progressive Passes'] * 20 +
+                            Math.max(0, 30 - p.Age) * 3 +
+                            Math.max(0, (10_000_000 - (+p.Cost.replace(/[^0-9.]/g,'') || 0)) / 100_000);
+                } else if (isMID) {
+                    score = p['Progressive Passes'] * 35 + p['xA/90'] * 25 + p['Goals/90'] * 15 +
+                            Math.max(0, 30 - p.Age) * 3;
+                } else if (isDEF) {
+                    score = (p['Aerial Won %'] || 0) * 30 + (p.Tackles || 0) * 25 +
+                            (p.Interceptions || 0) * 25 + Math.max(0, 30 - p.Age) * 3;
+                } else if (isGK) {
+                    score = (p['Save %'] || 0) * 40 + (p['Clean Sheets'] || 0) * 30;
+                } else {
+                    score = p['Goals/90'] * 20 + p['Progressive Passes'] * 25 + Math.max(0, 30 - p.Age) * 3;
+                }
+
+                p.ValueScore = Math.round(Math.max(0, Math.min(100, score)));
+                return p;
+            });
+
+            renderTable();
+        }
+
+        function renderTable() {
+            const thead = document.getElementById('headerRow');
+            const tbody = document.getElementById('tableBody');
+            thead.innerHTML = '';
+            tbody.innerHTML = '';
+
+            // Header row
+            thead.innerHTML = '<th>Rank</th>';
+            allHeaders.forEach(h => {
+                const th = document.createElement('th');
+                th.textContent = h;
+                thead.appendChild(th);
+            });
+            const scoreTh = document.createElement('th');
+            scoreTh.textContent = 'Value Score';
+            thead.appendChild(scoreTh);
+
+            // Data rows
+            players.sort((a, b) => b.ValueScore - a.ValueScore);
+            players.forEach((p, i) => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td>${i + 1}</td>`;
+                p.raw.forEach(val => {
+                    const td = document.createElement('td');
+                    td.textContent = val;
+                    tr.appendChild(td);
+                });
+                const scoreTd = document.createElement('td');
+                scoreTd.className = p.ValueScore > 80 ? 'score-high' : p.ValueScore > 60 ? 'score-med' : 'score-low';
+                scoreTd.textContent = p.ValueScore;
+                tr.appendChild(scoreTd);
+                tbody.appendChild(tr);
+            });
+        }
+
+        function filterTable() {
+            const term = document.getElementById('searchBox').value.toLowerCase();
+            document.querySelectorAll('#tableBody tr').forEach(r => {
+                r.style.display = r.textContent.toLowerCase().includes(term) ? '' : 'none';
+            });
+        }
+    </script>
+</body>
+</html>
